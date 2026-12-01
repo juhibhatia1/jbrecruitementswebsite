@@ -6,6 +6,7 @@ import ScrollAnimation from "../ui/scroll-animation";
 import Link from "next/link";
 import ResumeScanner from "../ui/resume-scan";
 import { RxArrowTopRight } from "react-icons/rx";
+import { isYearEndDiscountActive } from "@/lib/pricing/discounts";
 
 export default function HowWeHelpSection() {
   return (
@@ -159,9 +160,17 @@ export default function HowWeHelpSection() {
               </div>
 
               <div>
-                <h3 className="text-gray-900 text-2xl md:text-3xl font-bold mb-3 md:mb-2">
-                  Job Seekers
-                </h3>
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-3 md:mb-2">
+                  <h3 className="text-gray-900 text-2xl md:text-3xl font-bold">
+                    Job Seekers
+                  </h3>
+                  {isYearEndDiscountActive() && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-900 shadow-2xs">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-600 animate-pulse" />
+                      Year-End · 25%–35% OFF
+                    </span>
+                  )}
+                </div>
                 <p className="text-gray-600 text-base md:text-lg leading-relaxed">
                   We support individuals throughout their career journey with
                   tools and guidance that help them stand out and succeed.

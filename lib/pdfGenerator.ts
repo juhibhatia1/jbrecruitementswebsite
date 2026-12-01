@@ -292,6 +292,7 @@ export async function generateReceiptPdf(purchase: {
   };
 
   let currentY = tableY - 35;
+  let itemsSubtotal = 0;
   for (const item of items) {
     page.drawText(item, {
       x: 62,
@@ -318,6 +319,7 @@ export async function generateReceiptPdf(purchase: {
     });
 
     const itemPrice = getItemPrice(item);
+    itemsSubtotal += itemPrice;
     page.drawText(`${itemPrice.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, {
       x: 465,
       y: currentY + 8,
@@ -335,6 +337,43 @@ export async function generateReceiptPdf(purchase: {
     });
 
     currentY -= 45;
+  }
+
+  // Show promotional/bundle savings line when final amount paid is less than itemized subtotal
+  const savingsAmount = Math.round((itemsSubtotal - purchase.amount) * 100) / 100;
+  if (savingsAmount > 0.01) {
+    page.drawText("Discount / Promotional Savings", {
+      x: 62,
+      y: currentY + 8,
+      size: 9.5,
+      font: boldFont,
+      color: rgb(0.086, 0.502, 0.239), // emerald-700
+    });
+
+    page.drawText(currency, {
+      x: 350,
+      y: currentY + 8,
+      size: 9.5,
+      font,
+      color: rgb(0.086, 0.502, 0.239),
+    });
+
+    page.drawText(`- ${savingsAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, {
+      x: 458,
+      y: currentY + 8,
+      size: 9.5,
+      font: boldFont,
+      color: rgb(0.086, 0.502, 0.239),
+    });
+
+    page.drawLine({
+      start: { x: 50, y: currentY - 12 },
+      end: { x: width - 50, y: currentY - 12 },
+      thickness: 0.5,
+      color: LIGHT_GRAY,
+    });
+
+    currentY -= 32;
   }
 
   // ─── TOTALS SECTION ─────────────────────────────────────────────────────────

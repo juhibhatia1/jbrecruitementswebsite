@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientIp, isRateLimited } from "@/lib/rate-limiter";
 import { MULTI_CURRENCY_PRICING } from "@/lib/rag/system-context";
+import { calculateOrderDiscounts } from "@/lib/pricing/discounts";
 import { detectCurrencyFromRequest } from "@/lib/geo-utils";
 import { candidateApplicationSafeSelect } from "@/lib/candidate-application-select";
 import { PaymentFactory } from "../../lib/payments/payment-factory";
@@ -24,17 +25,6 @@ const SERVICE_PRICING_USD: Record<string, number> = {
   "LinkedIn Brand Authority": 5000,
   "LinkedIn Brand Authority (6 Months)": 5000,
 };
-
-const BUNDLE_DISCOUNT_PERCENT = 0.2;
-const BUNDLE_MIN_SERVICE_COUNT = 4;
-const BUNDLE_EXCLUDED_SERVICE_NAMES = new Set([
-  "AI Mock Interview",
-  "Personal Branding Consultation",
-  "LinkedIn Brand Launch",
-  "LinkedIn Brand Launch (3 Months)",
-  "LinkedIn Brand Authority",
-  "LinkedIn Brand Authority (6 Months)",
-]);
 
 export async function POST(request: Request) {
   try {
@@ -153,10 +143,11 @@ export async function POST(request: Request) {
       );
     }
 
+    // Deduplicate while preserving order so duplicate names cannot artificially inflate bundle count
+    serviceNames = Array.from(new Set(serviceNames));
+
     // Validate every service name and sum prices in the selected currency
-    let totalAmount = 0;
-    let bundleEligibleSubtotal = 0;
-    let bundleEligibleCount = 0;
+    const pricedItems: Array<{ title: string; amount: number }> = [];
     for (const name of serviceNames) {
       const pricingRow = MULTI_CURRENCY_PRICING[name];
       const price = pricingRow
@@ -169,19 +160,14 @@ export async function POST(request: Request) {
           { status: 400 },
         );
       }
-      totalAmount += price;
-
-      if (!BUNDLE_EXCLUDED_SERVICE_NAMES.has(name)) {
-        bundleEligibleSubtotal += price;
-        bundleEligibleCount += 1;
-      }
+      pricedItems.push({ title: name, amount: price });
     }
 
-    const bundleDiscount =
-      bundleEligibleCount >= BUNDLE_MIN_SERVICE_COUNT
-        ? Math.round(bundleEligibleSubtotal * BUNDLE_DISCOUNT_PERCENT)
-        : 0;
-    totalAmount = Math.max(0, totalAmount - bundleDiscount);
+    const discountBreakdown = calculateOrderDiscounts(pricedItems);
+    const bundleEligibleCount = discountBreakdown.eligibleCount;
+    const bundleDiscount = discountBreakdown.bundleDiscount;
+    const yearEndDiscount = discountBreakdown.yearEndDiscount;
+    let totalAmount = discountBreakdown.finalTotal;
 
     // ── Check for eligible Personal Branding Consultation credit ───────────
     const isPersonalBrandingPlan = serviceNames.some((name) => {
@@ -313,7 +299,11 @@ export async function POST(request: Request) {
       serviceName: combinedServiceName,
       serviceCount: serviceNames.length.toString(),
       amount: totalAmount.toString(),
+      originalSubtotal: discountBreakdown.originalSubtotal.toString(),
+      yearEndDiscount: yearEndDiscount.toString(),
       bundleDiscount: bundleDiscount.toString(),
+      totalDiscount: discountBreakdown.totalDiscount.toString(),
+      totalDiscountPercent: discountBreakdown.totalDiscountPercent.toString(),
       bundleEligibleServiceCount: bundleEligibleCount.toString(),
       displayCurrency: currency,
       purchaseId,

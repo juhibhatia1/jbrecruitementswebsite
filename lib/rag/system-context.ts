@@ -1,3 +1,12 @@
+import {
+  BUNDLE_ADDITIONAL_DISCOUNT_PERCENT,
+  STANDARD_BUNDLE_DISCOUNT_PERCENT,
+  YEAR_END_DISCOUNT_PERCENT,
+  getDiscountedUnitPrice,
+  isPromoEligibleService,
+  isYearEndDiscountActive,
+} from "../pricing/discounts";
+
 export type Currency = "USD" | "AED" | "INR";
 
 export interface SystemService {
@@ -168,7 +177,11 @@ A:
 - Interview Prep answers: Varies, but delivered via email before your interview.
 
 Q: Can I get a discount?
-A: Yes! As a limited time offer, you get 20% off when you choose any 4 or more services. The discount applies automatically at checkout when building your bundle.
+A: ${
+  isYearEndDiscountActive()
+    ? `Yes! Our Year-End Offer (Limited Time Deal) is live right now: get ${YEAR_END_DISCOUNT_PERCENT}% off on EVERY career service (even if you buy just 1 service!), and if you choose 4 or more services, you get an ADDITIONAL ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% off (${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% total savings!). Both discounts apply automatically at checkout.`
+    : `Yes! As a limited time offer, you get ${STANDARD_BUNDLE_DISCOUNT_PERCENT}% off when you choose any 4 or more services. The discount applies automatically at checkout when building your bundle.`
+}
 
 Q: What is the AI Mock Interview and how does it work?
 A: The AI Mock Interview is an interactive, voice-based practice session with our advanced AI interviewer. The AI conducts a realistic interview tailored to your target job role, experience level, and resume. Once completed, a detailed performance scorecard with a score out of 10, a summary of strengths/weaknesses, and a full question-by-question improvement report is instantly generated and emailed to you.
@@ -200,16 +213,33 @@ export function getSystemContextText(currency: Currency = "USD"): string {
   let text = "=== ABOUT JB RECRUITMENT SOLUTIONS & JUHI BHATIA ===\n";
   text += SYSTEM_ABOUT.trim() + "\n\n";
   
+  const yearEndActive = isYearEndDiscountActive();
+
   text += `=== SERVICES & PRICING (LOCAL CURRENCY: ${currency}) ===\n`;
-  text += `We show pricing in ${currency} because the visitor is located in a region using this currency.\n\n`;
-  
+  text += `We show pricing in ${currency} because the visitor is located in a region using this currency.\n`;
+  if (yearEndActive) {
+    text += `ACTIVE PROMOTION (YEAR-END OFFER - LIMITED TIME DEAL): Every eligible career service and AI Mock Interview currently has ${YEAR_END_DISCOUNT_PERCENT}% OFF whether buying 1 service or more! Selecting 4 or more services adds an EXTRA ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF (${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% total savings) automatically at checkout.\n`;
+  }
+  text += `\n`;
+
   SYSTEM_SERVICES.forEach((service) => {
     const pricing = MULTI_CURRENCY_PRICING[service.title];
     text += `- Title: ${service.title}\n`;
     if (pricing && pricing[currency] !== undefined) {
-      text += `  Price: ${currency} ${pricing[currency].toLocaleString()}\n`;
+      const regularPrice = pricing[currency];
+      const promoPrice = getDiscountedUnitPrice(regularPrice, service.title);
+      if (yearEndActive && isPromoEligibleService(service.title) && promoPrice < regularPrice) {
+        text += `  Price: ${currency} ${promoPrice.toLocaleString()} (Year-End ${YEAR_END_DISCOUNT_PERCENT}% OFF; regular price ${currency} ${regularPrice.toLocaleString()})\n`;
+      } else {
+        text += `  Price: ${currency} ${regularPrice.toLocaleString()}\n`;
+      }
     } else {
-      text += `  Price: USD ${service.amount}\n`;
+      const promoUsd = getDiscountedUnitPrice(service.amount, service.title);
+      if (yearEndActive && promoUsd < service.amount) {
+        text += `  Price: USD ${promoUsd} (Year-End ${YEAR_END_DISCOUNT_PERCENT}% OFF; regular price USD ${service.amount})\n`;
+      } else {
+        text += `  Price: USD ${service.amount}\n`;
+      }
     }
     text += `  Timeline: ${service.timeline}\n`;
     text += `  Description: ${service.description}\n`;
@@ -228,7 +258,9 @@ export function getSystemContextText(currency: Currency = "USD"): string {
   text += `By default, answer pricing and package questions in ${currency}. Always format the currency symbol or code clearly.\n\n`;
 
   text += `=== COMPLETE REGIONAL PRICING REFERENCE ===\n`;
-  text += `JB Recruitment Solutions uses region-based dynamic pricing across 3 regions:\n\n`;
+  text += yearEndActive
+    ? `JB Recruitment Solutions uses region-based dynamic pricing across 3 regions (regular base prices shown below - remember our limited-time Year-End Offer gives ${YEAR_END_DISCOUNT_PERCENT}% OFF all Career Services & AI Mock Interview automatically, plus an extra ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF for ${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% total savings when choosing 4+ services; Personal Branding packages are excluded from this promo):\n\n`
+    : `JB Recruitment Solutions uses region-based dynamic pricing across 3 regions:\n\n`;
   text += `1. INDIA (INR ₹):\n`;
   text += `   - Superstar Shout-Out: INR 11,999\n`;
   text += `   - Ask Me Anything: INR 2,699\n`;

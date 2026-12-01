@@ -283,7 +283,12 @@ export function AiSetupForm({ purchaseId, candidateName, candidateEmail, onCompl
       onComplete(actData.interviewLink);
     } catch (err: any) {
       console.error(err);
-      setFormError("A network or server error occurred. Please check your connection and try again.");
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      setFormError(
+        isOffline
+          ? "You appear to be offline. Please check your internet connection and try again."
+          : "We couldn't complete your interview setup right now. Please try again in a few moments."
+      );
     } finally {
       setGenerating(false);
       setSubmitting(false);

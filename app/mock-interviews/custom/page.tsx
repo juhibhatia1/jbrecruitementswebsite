@@ -27,6 +27,11 @@ import {
 } from "react-icons/io5";
 import { useDetectCurrency } from "@/lib/hooks/useDetectCurrency";
 import { clearCachedCurrency } from "@/lib/geo-utils";
+import {
+  YEAR_END_DISCOUNT_PERCENT,
+  getDiscountedUnitPrice,
+  isYearEndDiscountActive,
+} from "@/lib/pricing/discounts";
 
 const stripePromise = loadStripe(
   process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "",
@@ -305,7 +310,9 @@ export default function CustomJdMockInterviewPage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   // Price calculations — use resolvedCurrency (never null) for amounts
-  const totalAmount = resolvedCurrency === "AED" ? 99 : resolvedCurrency === "INR" ? 499 : 39;
+  const yearEndActive = isYearEndDiscountActive();
+  const baseAmount = resolvedCurrency === "AED" ? 99 : resolvedCurrency === "INR" ? 499 : 39;
+  const totalAmount = getDiscountedUnitPrice(baseAmount, "AI Mock Interview");
   // displayCurrency stays as null while detecting — UI shows skeleton until resolved
   const displayCurrency = currency;
 
@@ -548,8 +555,12 @@ export default function CustomJdMockInterviewPage() {
         });
       }, 50);
     } catch (err) {
-      toast.error("Connection Error", {
-        description: "Check your internet connection and try again.",
+      console.error("Custom mock interview error:", err);
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      toast.error(isOffline ? "You're Offline" : "Something Went Wrong", {
+        description: isOffline
+          ? "Please check your internet connection and try again."
+          : "We couldn't complete your request right now. Please try again in a few moments.",
       });
     } finally {
       setGenerating(false);
@@ -580,6 +591,12 @@ export default function CustomJdMockInterviewPage() {
       <main className="mx-auto max-w-4xl px-4 md:px-6 pt-28 sm:pt-36 md:pt-24 pb-16 md:pb-24">
         {/* Heading */}
         <div className="mb-8">
+          {yearEndActive && (
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-xs sm:text-sm font-bold uppercase tracking-wider text-amber-900 shadow-2xs">
+              <IoSparkles className="h-4 w-4 text-amber-600" />
+              <span>Year-End Offer · {YEAR_END_DISCOUNT_PERCENT}% OFF Limited Time Deal</span>
+            </div>
+          )}
           <h1 className="text-3xl sm:text-4xl md:text-5xl font-semibold tracking-tight leading-[1.1] text-[#252e3d] mb-4">
             Practice with your own Job Description
           </h1>
@@ -911,13 +928,27 @@ export default function CustomJdMockInterviewPage() {
                 {/* Submit button */}
                 <div className="pt-4 flex items-center justify-between gap-4 border-t border-slate-100">
                   <div className="text-left">
-                    <p className="text-xs text-slate-400">Total Price:</p>
+                    <div className="flex items-center gap-2">
+                      <p className="text-xs text-slate-400">Total Price:</p>
+                      {yearEndActive && (
+                        <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                          {YEAR_END_DISCOUNT_PERCENT}% OFF Year-End
+                        </span>
+                      )}
+                    </div>
                     {displayCurrency === null ? (
                       <div className="h-7 w-24 rounded-md bg-gray-200 animate-pulse mt-1" />
                     ) : (
-                      <p className="text-lg font-bold text-[#252e3d]">
-                        {displayCurrency} {totalAmount.toLocaleString()}
-                      </p>
+                      <div className="flex items-baseline gap-2 mt-0.5">
+                        <p className="text-lg font-bold text-[#252e3d]">
+                          {displayCurrency} {totalAmount.toLocaleString()}
+                        </p>
+                        {yearEndActive && baseAmount > totalAmount && (
+                          <span className="text-xs text-slate-400 line-through">
+                            {displayCurrency} {baseAmount.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                   <button
@@ -950,9 +981,21 @@ export default function CustomJdMockInterviewPage() {
                       <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                         Amount
                       </p>
-                      <p className="text-xl font-bold text-[#5a58ab]">
-                        {resolvedCurrency} {totalAmount.toLocaleString()}
-                      </p>
+                      <div className="flex items-baseline justify-end gap-2">
+                        {yearEndActive && baseAmount > totalAmount && (
+                          <span className="text-xs text-slate-400 line-through">
+                            {resolvedCurrency} {baseAmount.toLocaleString()}
+                          </span>
+                        )}
+                        <p className="text-xl font-bold text-[#5a58ab]">
+                          {resolvedCurrency} {totalAmount.toLocaleString()}
+                        </p>
+                      </div>
+                      {yearEndActive && baseAmount > totalAmount && (
+                        <p className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                          Year-End {YEAR_END_DISCOUNT_PERCENT}% OFF applied
+                        </p>
+                      )}
                     </div>
                   </div>
 

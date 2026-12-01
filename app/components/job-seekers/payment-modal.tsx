@@ -12,8 +12,13 @@ import { IoClose, IoAlertCircle, IoCardOutline, IoQrCodeOutline } from "react-ic
 import { useLenis } from "@/app/providers/lenis-provider";
 import { PayUCheckout } from "../payments/payu-checkout";
 import { clearCachedCurrency } from "@/lib/geo-utils";
+import {
+  BUNDLE_ADDITIONAL_DISCOUNT_PERCENT,
+  STANDARD_BUNDLE_DISCOUNT_PERCENT,
+  YEAR_END_DISCOUNT_PERCENT,
+  calculateOrderDiscounts,
+} from "@/lib/pricing/discounts";
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "");
-const BUNDLE_DISCOUNT_PERCENT = 20;
 
 interface ServiceItem {
   title: string;
@@ -43,10 +48,12 @@ export default function PaymentModal({ isOpen, onClose, services, currency }: Pa
   const selectedGateway = isIndianUser ? "PAYU" : "STRIPE";
   const { lenis } = useLenis();
   
-  const bundleEligibleCount = services.filter((service) => service.title !== "AI Mock Interview").length;
-  const subtotalAmount = services.reduce((sum, s) => sum + s.amount, 0);
-  const bundleDiscount = bundleEligibleCount >= 4 ? Math.round(subtotalAmount * (BUNDLE_DISCOUNT_PERCENT / 100)) : 0;
-  const totalAmount = subtotalAmount - bundleDiscount;
+  const discountBreakdown = calculateOrderDiscounts(services);
+  const subtotalAmount = discountBreakdown.originalSubtotal;
+  const yearEndDiscount = discountBreakdown.yearEndDiscount;
+  const bundleDiscount = discountBreakdown.bundleDiscount;
+  const totalDiscount = discountBreakdown.totalDiscount;
+  const totalAmount = discountBreakdown.finalTotal;
   const isMulti = services.length > 1;
   const displayTitle =
     services.length === 1
@@ -307,46 +314,80 @@ export default function PaymentModal({ isOpen, onClose, services, currency }: Pa
 
               {/* Order Summary */}
               <div className="bg-[#fcfdfe] border border-[#e8effd] p-4 rounded-2xl mt-2">
-                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-                  Order Summary
-                </p>
-
-                {/* Line items for multi-service */}
-                  {isMulti && (
-                    <div className="space-y-2 mb-3 pb-3 border-b border-gray-100">
-                      {services.map((s) => (
-                        <div key={s.title} className="flex justify-between items-center">
-                          <span className="text-sm text-gray-600 truncate mr-4">{s.title}</span>
-                          <span className="text-sm font-semibold text-[#252e3d] shrink-0">
-                            {currency} {s.amount.toLocaleString()}
-                          </span>
-                        </div>
-                      ))}
-
-                      {bundleDiscount > 0 && (
-                        <div className="flex justify-between items-center pt-1">
-                          <span className="text-sm text-emerald-700 font-medium flex items-center gap-1.5">
-                            <span>Bundle discount ({BUNDLE_DISCOUNT_PERCENT}%)</span>
-                            <span className="text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                              Limited Time
-                            </span>
-                          </span>
-                          <span className="text-sm font-semibold text-emerald-700 shrink-0">
-                            - {currency} {bundleDiscount.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                    Order Summary
+                  </p>
+                  {discountBreakdown.yearEndActive && totalDiscount > 0 && (
+                    <span className="text-[10px] uppercase font-extrabold tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-300">
+                      Year-End {discountBreakdown.totalDiscountPercent}% OFF Applied
+                    </span>
                   )}
+                </div>
+
+                {/* Line items + discount breakdown (shown whenever multi-service OR any discount applies) */}
+                {(isMulti || totalDiscount > 0) && (
+                  <div className="space-y-2 mb-3 pb-3 border-b border-gray-100">
+                    {services.map((s) => (
+                      <div key={s.title} className="flex justify-between items-center">
+                        <span className="text-sm text-gray-600 truncate mr-4">{s.title}</span>
+                        <span className="text-sm font-semibold text-[#252e3d] shrink-0">
+                          {currency} {s.amount.toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+
+                    {yearEndDiscount > 0 && (
+                      <div className="flex justify-between items-center pt-1">
+                        <span className="text-sm text-emerald-700 font-medium flex items-center gap-1.5 flex-wrap">
+                          <span>Year-End Discount ({YEAR_END_DISCOUNT_PERCENT}%)</span>
+                        </span>
+                        <span className="text-sm font-semibold text-emerald-700 shrink-0">
+                          - {currency} {yearEndDiscount.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    )}
+
+                    {bundleDiscount > 0 && (
+                      <div className="flex justify-between items-center pt-1">
+                        <span className="text-sm text-emerald-700 font-medium flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {discountBreakdown.yearEndActive
+                              ? `Extra 4+ Services Bonus (+${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}%)`
+                              : `Bundle discount (${STANDARD_BUNDLE_DISCOUNT_PERCENT}%)`}
+                          </span>
+                          <span className="text-[10px] uppercase font-extrabold tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
+                            {discountBreakdown.yearEndActive ? "4+ Services" : "Limited Time"}
+                          </span>
+                        </span>
+                        <span className="text-sm font-semibold text-emerald-700 shrink-0">
+                          - {currency} {bundleDiscount.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between">
                   <div>
                     <span className="text-[10px] sm:text-xs text-gray-400 block whitespace-nowrap">
                       {isMulti ? "Total Amount:" : "Amount:"}
                     </span>
-                    <span className="text-xl sm:text-2xl font-bold text-[#252e3d] whitespace-nowrap">
-                      {currency} {totalAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                    </span>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-xl sm:text-2xl font-bold text-[#252e3d] whitespace-nowrap">
+                        {currency} {totalAmount.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                      </span>
+                      {totalDiscount > 0 && (
+                        <span className="text-xs text-gray-400 line-through whitespace-nowrap">
+                          {currency} {subtotalAmount.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    {totalDiscount > 0 && (
+                      <span className="text-[11px] font-semibold text-emerald-700 block mt-0.5">
+                        You save {currency} {totalDiscount.toLocaleString()} ({discountBreakdown.totalDiscountPercent}% off)
+                      </span>
+                    )}
                   </div>
                   <button
                     type="submit"
@@ -415,7 +456,7 @@ function CheckoutForm({ totalAmount, clientSecret, currency }: CheckoutFormProps
       } else if (error.type === "validation_error") {
         setErrorMessage(error.message || "Please check the payment details provided.");
       } else {
-        setErrorMessage("Payment failed or was canceled. Please try again with a different payment method or check your connection.");
+        setErrorMessage("Payment could not be completed or was canceled. Please try again or use a different payment method.");
       }
     }
 

@@ -120,12 +120,16 @@ export default function ChatWidget() {
       }
 
       if (!response.ok) {
-        throw new Error(`Server returned HTTP ${response.status}`);
+        const err = new Error(`Server returned HTTP ${response.status}`);
+        (err as Error & { isServerError?: boolean }).isServerError = true;
+        throw err;
       }
 
       const reader = response.body?.getReader();
       if (!reader) {
-        throw new Error("No response body reader found.");
+        const err = new Error("No response body reader found.");
+        (err as Error & { isServerError?: boolean }).isServerError = true;
+        throw err;
       }
 
       const decoder = new TextDecoder();
@@ -133,6 +137,7 @@ export default function ChatWidget() {
       let accumulatedText = "";
       let parsedText = "";
       let hasReceivedTokens = false;
+      let streamServerError: string | null = null;
 
       while (true) {
         const { value, done } = await reader.read();
@@ -155,6 +160,10 @@ export default function ChatWidget() {
 
           try {
             const parsedChunk = JSON.parse(sseData);
+            if (parsedChunk.error) {
+              streamServerError = String(parsedChunk.error);
+              continue;
+            }
             const rawChunk = parsedChunk.chunk || "";
             
             // Accumulate raw text tokens
@@ -200,7 +209,11 @@ export default function ChatWidget() {
             const sseData = trimmed.slice(6);
             try {
               const parsedChunk = JSON.parse(sseData);
-              accumulatedText += (parsedChunk.chunk || "");
+              if (parsedChunk.error) {
+                streamServerError = String(parsedChunk.error);
+              } else {
+                accumulatedText += (parsedChunk.chunk || "");
+              }
             } catch (e) {
               console.error("Error parsing final SSE line:", trimmed, e);
             }
@@ -208,7 +221,36 @@ export default function ChatWidget() {
         }
       }
 
+      const showAssistantError = (content: string) => {
+        setMessages((prev) => {
+          const next = [...prev];
+          const idx = next.map((m) => m.role).lastIndexOf("assistant");
+          if (idx !== -1) {
+            next[idx] = {
+              role: "assistant",
+              content,
+              isError: true,
+            };
+          }
+          return next;
+        });
+      };
+
+      if (streamServerError && !accumulatedText.trim()) {
+        console.warn("Chat widget received server stream error:", streamServerError);
+        showAssistantError(streamServerError);
+        return;
+      }
+
       const { content: finalContent, suggestedQuestions: finalSuggestedQuestions } = parseStreamedMessage(accumulatedText);
+      if (!finalContent.trim() && !accumulatedText.trim()) {
+        console.warn("Chat widget received empty assistant response");
+        showAssistantError(
+          "Sorry, I'm temporarily unable to respond right now. Please try again in a moment, or email us at contact@jbrecruitments.com.",
+        );
+        return;
+      }
+
       setMessages((prev) => {
         const next = [...prev];
         const idx = next.map((m) => m.role).lastIndexOf("assistant");
@@ -221,15 +263,21 @@ export default function ChatWidget() {
         }
         return next;
       });
-    } catch (error) {
-      console.error("Chat widgets error sending message:", error);
+    } catch (error: unknown) {
+      console.warn("Chat widget request failed:", error);
+      const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+      const customUserMsg = (error as { userMessage?: string } | null)?.userMessage;
+      const errorContent = isOffline
+        ? "You appear to be offline. Please check your internet connection and try again."
+        : customUserMsg ||
+          "Sorry, I'm temporarily unable to respond right now. Please try again in a moment, or email us at contact@jbrecruitments.com.";
       setMessages((prev) => {
         const next = [...prev];
         const idx = next.map((m) => m.role).lastIndexOf("assistant");
         if (idx !== -1) {
           next[idx] = {
             role: "assistant",
-            content: "Sorry, I am having trouble connecting to the server. Please check your internet connection.",
+            content: errorContent,
             isError: true,
           };
         }

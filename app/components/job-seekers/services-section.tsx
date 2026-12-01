@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import ServiceCard from "./service-card";
 import PaymentModal from "./payment-modal";
+import YearEndConfetti from "../ui/year-end-confetti";
 import {
   IoCart,
   IoSparkles,
@@ -17,7 +18,17 @@ import {
 import Link from "next/link";
 import { RxArrowTopRight } from "react-icons/rx";
 import { MULTI_CURRENCY_PRICING } from "@/lib/rag/system-context";
+import {
+  BUNDLE_ADDITIONAL_DISCOUNT_PERCENT,
+  BUNDLE_MIN_SERVICE_COUNT,
+  STANDARD_BUNDLE_DISCOUNT_PERCENT,
+  YEAR_END_DISCOUNT_PERCENT,
+  calculateOrderDiscounts,
+  getDiscountedUnitPrice,
+  isYearEndDiscountActive,
+} from "@/lib/pricing/discounts";
 import { useDetectCurrency } from "@/lib/hooks/useDetectCurrency";
+import { useLenis } from "@/app/providers/lenis-provider";
 
 type Currency = "USD" | "AED" | "INR";
 
@@ -27,8 +38,6 @@ const CURRENCY_SYMBOLS: Record<Currency, string> = {
   INR: "INR",
 };
 
-const BUNDLE_DISCOUNT_PERCENT = 20;
-const BUNDLE_MIN_SERVICE_COUNT = 4;
 const BUNDLE_EXCLUDED_TITLES = new Set<string>([]);
 
 const services = [
@@ -214,18 +223,32 @@ const PROMO_SLIDES = [
   },
   {
     title: "All Career Services Bundle",
-    eyebrow: "Limited Time Offer • Best value",
-    summary:
-      "Limited Time Offer: Get 20% off when you choose any 4 or more services, including the AI Mock Interview.",
-    benefit: [
-      "Build a bundle from the services that fit your needs",
-      "AI Mock Interview is included in the discount calculation",
-    ],
-    metrics: [
-      { value: "20%", label: "Limited Time Off" },
-      { value: "4+", label: "Services needed" },
-      { value: "7", label: "Service options" },
-    ],
+    eyebrow: isYearEndDiscountActive()
+      ? "Year-End Discount • Best value"
+      : "Limited Time Offer • Best value",
+    summary: isYearEndDiscountActive()
+      ? "Year-End Offer: Get 25% off every service (even just 1!), plus an additional 10% off (35% total savings) when you choose 4 or more services, including the AI Mock Interview."
+      : "Limited Time Offer: Get 20% off when you choose any 4 or more services, including the AI Mock Interview.",
+    benefit: isYearEndDiscountActive()
+      ? [
+          "25% Year-End Discount active on every individual service",
+          "Stack an extra 10% off (35% total) on any 4+ services",
+        ]
+      : [
+          "Build a bundle from the services that fit your needs",
+          "AI Mock Interview is included in the discount calculation",
+        ],
+    metrics: isYearEndDiscountActive()
+      ? [
+          { value: "25%", label: "Year-End All Services" },
+          { value: "+10%", label: "Extra on 4+ Services" },
+          { value: "35%", label: "Max Total Savings" },
+        ]
+      : [
+          { value: "20%", label: "Limited Time Off" },
+          { value: "4+", label: "Services needed" },
+          { value: "7", label: "Service options" },
+        ],
     iconPath: "/icons/job-seekers/resume-review.svg",
     cta: "Get bundle offer",
   },
@@ -249,14 +272,23 @@ export default function ServicesSection({
   const [activePromoSlide, setActivePromoSlide] = useState(0);
   const [isPromoPaused, setIsPromoPaused] = useState(false);
 
-  // Currency — auto-detected from geo (cache → browser hints → /api/geo → ipapi.co)
+  // Currency - auto-detected from geo (cache → browser hints → /api/geo → ipapi.co)
   const currency = useDetectCurrency();
+  const { lenis } = useLenis();
+  const [showYearEndConfetti, setShowYearEndConfetti] = useState(false);
+  const promoIntroStartedRef = useRef(false);
+  const lenisRef = useRef(lenis);
+
+  useEffect(() => {
+    lenisRef.current = lenis;
+  }, [lenis]);
 
   // Multi-select cart state
   const [selectedTitles, setSelectedTitles] = useState<Set<string>>(new Set());
   const [showBundleBanner, setShowBundleBanner] = useState(false);
   const [bundleBannerDismissed, setBundleBannerDismissed] = useState(false);
   const servicesGridRef = useRef<HTMLDivElement | null>(null);
+  const servicesHeaderRef = useRef<HTMLDivElement | null>(null);
 
   // Payment Modal States
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
@@ -349,25 +381,23 @@ export default function ServicesSection({
   };
 
   // Cart totals (in selected currency)
+  const yearEndActive = isYearEndDiscountActive();
   const cartServices = [...services, OPPORTUNITIES_SERVICE].filter((s) =>
     selectedTitles.has(s.title),
   );
   const cartEligibleServices = cartServices.filter(
     (service) => !BUNDLE_EXCLUDED_TITLES.has(service.title),
   );
-  const cartTotal = cartServices.reduce(
-    (sum, s) => sum + (getLocalAmount(s.title) ?? 0),
-    0,
+  const cartPricing = calculateOrderDiscounts(
+    cartServices.map((s) => ({
+      title: s.title,
+      amount: getLocalAmount(s.title) ?? 0,
+    })),
   );
-  const bundleDiscount =
-    cartEligibleServices.length >= BUNDLE_MIN_SERVICE_COUNT
-      ? cartEligibleServices.reduce(
-          (sum, service) => sum + (getLocalAmount(service.title) ?? 0),
-          0,
-        ) *
-        (BUNDLE_DISCOUNT_PERCENT / 100)
-      : 0;
-  const discountedCartTotal = cartTotal - bundleDiscount;
+  const cartTotal = cartPricing.originalSubtotal;
+  const bundleDiscount = cartPricing.totalDiscount;
+  const discountedCartTotal = cartPricing.finalTotal;
+  const remainingForBundle = Math.max(0, BUNDLE_MIN_SERVICE_COUNT - cartEligibleServices.length);
 
   useEffect(() => {
     const eligibleSelectedCount = cartEligibleServices.length;
@@ -443,39 +473,84 @@ export default function ServicesSection({
     setActivePromoSlide(boundedIndex);
   };
 
-  // Auto-scroll to services section if URL contains #services, ?services, or ?section=services
+  // Auto-scroll to services section on open when Year-End Offer is active (or via URL hash/query),
+  // then launch the celebratory confetti once smoothly landed on "How We Can Help".
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const checkAndScroll = () => {
+
+    let confettiFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const triggerConfettiOnce = () => {
+      if (confettiFallbackTimer) {
+        clearTimeout(confettiFallbackTimer);
+        confettiFallbackTimer = null;
+      }
+      if (yearEndActive) {
+        setShowYearEndConfetti(true);
+      }
+    };
+
+    const scrollToServices = () => {
+      const targetEl = servicesHeaderRef.current ?? document.getElementById("services");
+      if (!targetEl) return;
+
+      const activeLenis = lenisRef.current;
+      // Aligns "How We Can Help" cleanly right below the floating navbar (matching screenshot framing)
+      const topOffset = window.innerWidth >= 768 ? -96 : -82;
+
+      if (activeLenis) {
+        activeLenis.scrollTo(targetEl, {
+          offset: topOffset,
+          duration: 1.15,
+          onComplete: triggerConfettiOnce,
+        });
+        // Safety fallback in case Lenis interrupts or completes early
+        confettiFallbackTimer = setTimeout(triggerConfettiOnce, 1300);
+      } else {
+        const y = targetEl.getBoundingClientRect().top + window.scrollY + topOffset;
+        window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+        confettiFallbackTimer = setTimeout(triggerConfettiOnce, 850);
+      }
+    };
+
+    const checkUrlAndScroll = () => {
       const hash = window.location.hash;
-      const search = window.location.search;
-      const params = new URLSearchParams(search);
+      const params = new URLSearchParams(window.location.search);
       if (
         hash === "#services" ||
         params.has("services") ||
         params.get("section") === "services"
       ) {
-        const el = document.getElementById("services");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
+        scrollToServices();
       }
     };
 
-    const timer = setTimeout(checkAndScroll, 150);
-    window.addEventListener("hashchange", checkAndScroll);
+    const startTimer = setTimeout(() => {
+      if (yearEndActive && !promoIntroStartedRef.current) {
+        promoIntroStartedRef.current = true;
+        scrollToServices();
+      } else {
+        checkUrlAndScroll();
+      }
+    }, 250);
+
+    window.addEventListener("hashchange", checkUrlAndScroll);
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener("hashchange", checkAndScroll);
+      clearTimeout(startTimer);
+      if (confettiFallbackTimer) clearTimeout(confettiFallbackTimer);
+      window.removeEventListener("hashchange", checkUrlAndScroll);
     };
-  }, []);
+  }, [yearEndActive]);
 
   const currentPromo = PROMO_SLIDES[activePromoSlide];
   return (
     <section id="services" className="scroll-mt-24 md:scroll-mt-28 py-10 sm:py-12 md:py-16">
+      {yearEndActive && showYearEndConfetti && <YearEndConfetti />}
       <div className="mx-auto max-w-7xl px-4 sm:px-5 md:px-0">
         {/* Section Header */}
-        <div className="relative mb-0 flex flex-col items-start justify-center md:mb-12 md:flex-row md:items-center md:pl-12">
+        <div
+          ref={servicesHeaderRef}
+          className="relative mb-0 flex flex-col items-start justify-center md:mb-12 md:flex-row md:items-center md:pl-12"
+        >
           <div className="mb-3 flex items-center gap-2 md:absolute md:left-0 md:top-1/2 md:mb-0 md:-translate-y-1/2">
             <Image
               src="/home/icons8-ai-48.avif"
@@ -503,17 +578,93 @@ export default function ServicesSection({
           </p>
         </div>
 
+        {/* December Year-End Discount Banner */}
+        {yearEndActive && (
+          <div className="mb-7 relative overflow-hidden rounded-3xl border-2 border-amber-300/80 bg-white shadow-[0_14px_42px_rgba(90,88,171,0.09)]">
+
+            {/* Subtle decorative corner glow */}
+            <div className="pointer-events-none absolute -top-12 -right-12 h-44 w-44 rounded-full bg-amber-100/60 blur-3xl" aria-hidden="true" />
+            <div className="pointer-events-none absolute -bottom-16 -left-10 h-44 w-44 rounded-full bg-[#f0effd] blur-3xl" aria-hidden="true" />
+
+            <div className="relative z-10 p-5 sm:p-7 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-3xl space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-xs sm:text-[13px] font-bold uppercase tracking-wider text-amber-900 shadow-xs">
+                    <IoSparkles className="h-4 w-4 text-amber-600 shrink-0 animate-pulse" />
+                    <span>Year-End Offer</span>
+                  </span>
+                  <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs sm:text-[13px] font-bold uppercase tracking-wider text-rose-700 shadow-2xs">
+                    Limited Time Deal
+                  </span>
+                </div>
+
+                <h3
+                  className="text-xl sm:text-2xl md:text-3xl font-semibold text-[#252e3d] leading-tight"
+                  style={{ fontFamily: "Crimson Text, serif" }}
+                >
+                  Flat {YEAR_END_DISCOUNT_PERCENT}% OFF Every Service + Avail {BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% More When 4+ Services Are Selected!
+                </h3>
+
+                <p className="text-xs sm:text-sm text-[#4b5563] leading-relaxed">
+                  Finish the year strong and invest in your next career move. Enjoy{" "}
+                  <span className="font-semibold text-[#5a58ab]">{YEAR_END_DISCOUNT_PERCENT}% OFF automatically</span>{" "}
+                  whether you buy{" "}
+                  <span className="font-semibold text-[#252e3d]">1 service or all of them</span> - plus{" "}
+                  <span className="font-semibold text-emerald-700">avail {BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% more discount (35% total OFF) when 4 or more services are selected</span>!
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 shrink-0 lg:w-[350px]">
+                <div className="rounded-2xl border border-slate-200 bg-[#fbfbfd] p-3.5 text-center shadow-2xs">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#8a93a8]">
+                    1–3 Services
+                  </p>
+                  <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-[#252e3d]">
+                    {YEAR_END_DISCOUNT_PERCENT}% OFF
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#5a58ab] font-semibold">
+                    Instant Year-End Offer
+                  </p>
+                </div>
+                <div className="relative rounded-2xl border-2 border-[#5a58ab]/35 bg-[#f6f5ff] p-3.5 text-center shadow-sm">
+                  <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#5a58ab] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white shadow-xs">
+                    Best Value
+                  </span>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#5a58ab] mt-0.5">
+                    4+ Services
+                  </p>
+                  <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-emerald-700">
+                    {YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#252e3d] font-semibold">
+                    {YEAR_END_DISCOUNT_PERCENT}% + Extra {BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% Bonus
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Grid Layout */}
         <div
           ref={servicesGridRef}
           className="relative grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3 sm:gap-6"
         >
           {services.map((s, index) => {
-            const localAmt = getLocalAmount(s.title);
-            // Only add the price bullet once currency is resolved — prevents USD flash
+            const rawLocalAmt = getLocalAmount(s.title);
+            const discountedLocalAmt =
+              rawLocalAmt !== null
+                ? getDiscountedUnitPrice(rawLocalAmt, s.title)
+                : null;
+            // Only add the price bullet once currency is resolved - prevents USD flash
             const dynamicFeatures =
-              currency && localAmt !== null
-                ? [...s.features, `${currency} ${localAmt.toLocaleString()} | ${s.timeline}`]
+              currency && rawLocalAmt !== null && discountedLocalAmt !== null
+                ? [
+                    ...s.features,
+                    yearEndActive && discountedLocalAmt < rawLocalAmt
+                      ? `${currency} ${discountedLocalAmt.toLocaleString()} (Reg. ${currency} ${rawLocalAmt.toLocaleString()}) | ${s.timeline}`
+                      : `${currency} ${rawLocalAmt.toLocaleString()} | ${s.timeline}`,
+                  ]
                 : s.features;
 
             return (
@@ -521,7 +672,9 @@ export default function ServicesSection({
                 key={s.id}
                 title={s.title}
                 amount={MULTI_CURRENCY_PRICING[s.title]?.USD ?? 0}
-                localAmount={localAmt}
+                localAmount={discountedLocalAmt}
+                originalLocalAmount={yearEndActive ? rawLocalAmt : null}
+                discountBadge={yearEndActive ? `${YEAR_END_DISCOUNT_PERCENT}% OFF · Year-End` : null}
                 currency={currency ? CURRENCY_SYMBOLS[currency] : null}
                 description={s.description}
                 iconPath={s.iconPath}
@@ -539,16 +692,22 @@ export default function ServicesSection({
             );
           })}
 
-          {/* Opportunities card — navigates to /mock-interviews */}
+          {/* Opportunities card - navigates to /mock-interviews/custom */}
           {(() => {
-            const localAmt = currency
+            const rawLocalAmt = currency
               ? (MULTI_CURRENCY_PRICING[OPPORTUNITIES_SERVICE.title]?.[currency] ?? 39)
               : null;
+            const discountedLocalAmt =
+              rawLocalAmt !== null
+                ? getDiscountedUnitPrice(rawLocalAmt, OPPORTUNITIES_SERVICE.title)
+                : null;
             const opportunityFeatures =
-              currency && localAmt !== null
+              currency && rawLocalAmt !== null && discountedLocalAmt !== null
                 ? [
                     ...OPPORTUNITIES_SERVICE.features,
-                    `${currency} ${localAmt.toLocaleString()} | ${OPPORTUNITIES_SERVICE.timeline}`,
+                    yearEndActive && discountedLocalAmt < rawLocalAmt
+                      ? `${currency} ${discountedLocalAmt.toLocaleString()} (Reg. ${currency} ${rawLocalAmt.toLocaleString()}) | ${OPPORTUNITIES_SERVICE.timeline}`
+                      : `${currency} ${rawLocalAmt.toLocaleString()} | ${OPPORTUNITIES_SERVICE.timeline}`,
                   ]
                 : OPPORTUNITIES_SERVICE.features;
             return (
@@ -556,7 +715,9 @@ export default function ServicesSection({
                 key={OPPORTUNITIES_SERVICE.id}
                 title={OPPORTUNITIES_SERVICE.title}
                 amount={39}
-                localAmount={localAmt}
+                localAmount={discountedLocalAmt}
+                originalLocalAmount={yearEndActive ? rawLocalAmt : null}
+                discountBadge={yearEndActive ? `${YEAR_END_DISCOUNT_PERCENT}% OFF · Year-End` : null}
                 currency={currency ? CURRENCY_SYMBOLS[currency] : null}
                 description={OPPORTUNITIES_SERVICE.description}
                 iconPath={OPPORTUNITIES_SERVICE.iconPath}
@@ -578,30 +739,38 @@ export default function ServicesSection({
                 aria-hidden="true"
               />
               <div className="mx-auto flex max-w-2xl flex-col items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-amber-900 shadow-sm animate-pulse">
-                  <IoFlash className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>Limited Time Offer</span>
+                <span className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-xs sm:text-sm font-bold uppercase tracking-wider text-amber-900 shadow-sm animate-pulse">
+                  <IoFlash className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{yearEndActive ? "Year-End Offer • Extra +10% Discount" : "Limited Time Offer"}</span>
                 </span>
                 <h2 className="text-lg font-bold leading-tight text-[#252e3d] sm:text-2xl text-center">
-                  Get 20% off when you choose any 4 or more services!
+                  {yearEndActive
+                    ? `Stack an Extra ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF (${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% Total) on Any 4+ Services!`
+                    : `Get ${STANDARD_BUNDLE_DISCOUNT_PERCENT}% off when you choose any 4 or more services!`}
                 </h2>
                 <p className="text-sm leading-relaxed text-[#4b5563] text-center">
-                  Special Limited Time Offer: Pick the services that fit you best. A generous 20% discount applies
-                  automatically at checkout, including the AI Mock Interview.
+                  {yearEndActive
+                    ? `Year-End Offer (Limited Time Deal): Every service is already ${YEAR_END_DISCOUNT_PERCENT}% OFF (whether you buy 1 or more). Choose ${BUNDLE_MIN_SERVICE_COUNT} or more services to unlock an additional ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% discount automatically at checkout, including the AI Mock Interview.`
+                    : `Special Limited Time Offer: Pick the services that fit you best. A generous ${STANDARD_BUNDLE_DISCOUNT_PERCENT}% discount applies automatically at checkout, including the AI Mock Interview.`}
                 </p>
                 <span className="text-sm text-[#4b5563]">
                   Select{" "}
                   <span className="font-semibold text-[#5a58ab]">
                     {BUNDLE_MIN_SERVICE_COUNT} or more
                   </span>{" "}
-                  eligible services to unlock the offer.
+                  eligible services to unlock{" "}
+                  {yearEndActive
+                    ? `the ${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% total Year-End savings.`
+                    : "the offer."}
                 </span>
                 <button
                   onClick={handleBundleCtaClick}
                   className="mt-2 rounded-xl bg-[#5a58ab] px-6 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-300 hover:bg-[#4a489b] hover:shadow-md active:scale-[0.98] cursor-pointer"
                 >
                   {cartEligibleServices.length >= BUNDLE_MIN_SERVICE_COUNT
-                    ? "Checkout with discount"
+                    ? yearEndActive
+                      ? `Checkout with ${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF`
+                      : "Checkout with discount"
                     : "Build my bundle"}
                 </button>
               </div>
@@ -763,7 +932,19 @@ export default function ServicesSection({
       {cartServices.length > 0 && (
         <div className="fixed bottom-0 left-0 right-0 z-40 px-4 pb-4 pt-2 animate-slideUp">
           <div className="mx-auto max-w-2xl bg-[#252e3d] rounded-2xl shadow-[0_-4px_32px_rgba(37,46,61,0.25)] px-5 py-4">
-            {/* Bundle banner shown when the 10% discount threshold is reached */}
+            {/* Nudge banner when Year-End 25% is active and 1-3 services are selected */}
+            {yearEndActive && remainingForBundle > 0 && (
+              <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-[#caa42b]/40 bg-[#caa42b]/15 px-3 py-2 text-xs text-amber-100">
+                <IoSparkles className="h-4 w-4 shrink-0 text-[#f5d365]" />
+                <span>
+                  <strong className="text-[#f5d365]">{YEAR_END_DISCOUNT_PERCENT}% Year-End Discount active!</strong>{" "}
+                  Add <strong className="text-white">{remainingForBundle}</strong> more service{remainingForBundle === 1 ? "" : "s"} to unlock an{" "}
+                  <strong className="text-emerald-300">extra {BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF ({YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% total!)</strong>
+                </span>
+              </div>
+            )}
+
+            {/* Bundle banner shown when the 4+ services bonus threshold is reached */}
             {showBundleBanner && (
               <div className="relative flex flex-col sm:flex-row sm:items-center gap-3 mb-3 bg-[#5a58ab]/20 border border-[#5a58ab]/30 rounded-xl p-3 pr-10">
                 <button
@@ -782,17 +963,20 @@ export default function ServicesSection({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="text-white text-sm font-semibold leading-snug">
-                        You’ve unlocked the bundle discount!
+                        {yearEndActive
+                          ? `You’ve unlocked ${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% Total Savings!`
+                          : "You’ve unlocked the bundle discount!"}
                       </p>
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400 text-slate-900 border border-amber-300">
-                        Limited Time Offer
+                        {yearEndActive ? "Year-End + Bundle" : "Limited Time Offer"}
                       </span>
                     </div>
                     <p className="text-white/70 text-xs mt-1">
-                      You have {cartEligibleServices.length} eligible services
-                      in your cart, so the{" "}
+                      You have {cartEligibleServices.length} eligible services in your cart, so{" "}
                       <span className="text-yellow-300 font-semibold">
-                        {BUNDLE_DISCOUNT_PERCENT}% Limited Time bundle discount
+                        {yearEndActive
+                          ? `${YEAR_END_DISCOUNT_PERCENT}% Year-End + Extra ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% Bundle Bonus (${YEAR_END_DISCOUNT_PERCENT + BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% OFF)`
+                          : `${STANDARD_BUNDLE_DISCOUNT_PERCENT}% Limited Time bundle discount`}
                       </span>{" "}
                       now applies automatically.
                     </p>
@@ -815,7 +999,7 @@ export default function ServicesSection({
                       className="text-white/40 hover:text-white cursor-pointer transition-colors ml-1 text-sm font-bold leading-none"
                       title={`Remove ${s.title}`}
                     >
-                      —
+                      -
                     </button>
                   </span>
                 ))}
@@ -838,16 +1022,23 @@ export default function ServicesSection({
                     <p className="text-white/60 text-[10px] font-medium leading-none mb-0.5">
                       {CURRENCY_SYMBOLS[currency ?? "USD"]}
                     </p>
-                    <p className="text-white text-base md:text-lg font-bold leading-none">
-                      {discountedCartTotal.toLocaleString()}
-                    </p>
+                    <div className="flex items-baseline gap-2">
+                      <p className="text-white text-base md:text-lg font-bold leading-none">
+                        {discountedCartTotal.toLocaleString()}
+                      </p>
+                      {bundleDiscount > 0 && (
+                        <span className="text-xs text-white/45 line-through leading-none">
+                          {cartTotal.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                     {bundleDiscount > 0 && (
                       <p className="text-[10px] text-emerald-300 mt-1 font-medium">
-                        Limited Time: 20% bundle discount applied ({CURRENCY_SYMBOLS[currency ?? "USD"]}{" "}
-                        {bundleDiscount.toLocaleString(undefined, {
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        off)
+                        {yearEndActive
+                          ? cartPricing.hasBundleBonus
+                            ? `Year-End (${YEAR_END_DISCOUNT_PERCENT}%) + Extra ${BUNDLE_ADDITIONAL_DISCOUNT_PERCENT}% Bundle applied (${CURRENCY_SYMBOLS[currency ?? "USD"]} ${bundleDiscount.toLocaleString()} off)`
+                            : `Year-End Discount (${YEAR_END_DISCOUNT_PERCENT}% OFF) applied (${CURRENCY_SYMBOLS[currency ?? "USD"]} ${bundleDiscount.toLocaleString()} off)`
+                          : `Limited Time: ${STANDARD_BUNDLE_DISCOUNT_PERCENT}% bundle discount applied (${CURRENCY_SYMBOLS[currency ?? "USD"]} ${bundleDiscount.toLocaleString()} off)`}
                       </p>
                     )}
                   </div>

@@ -7,6 +7,7 @@ import { IoCheckmarkCircle, IoLockClosed, IoCardOutline, IoQrCodeOutline } from 
 import { useDetectCurrency } from "@/lib/hooks/useDetectCurrency";
 import { clearCachedCurrency } from "@/lib/geo-utils";
 import { MULTI_CURRENCY_PRICING, type Currency } from "@/lib/rag/system-context";
+import { getDiscountedUnitPrice } from "@/lib/pricing/discounts";
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "");
 const SERVICE_NAME = "Coach Mock Interview";
@@ -166,7 +167,7 @@ export default function HumanInterviewBookingForm() {
   }, [detectedCurrency]);
 
   const coachPrice = useMemo(
-    () => MULTI_CURRENCY_PRICING[SERVICE_NAME]?.[currency] ?? 499,
+    () => getDiscountedUnitPrice(MULTI_CURRENCY_PRICING[SERVICE_NAME]?.[currency] ?? 499, SERVICE_NAME),
     [currency],
   );
 

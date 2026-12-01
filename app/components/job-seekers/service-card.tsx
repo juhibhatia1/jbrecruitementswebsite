@@ -7,7 +7,9 @@ import { IoCheckmark } from "react-icons/io5";
 type ServiceCardProps = {
   title: string;
   amount: number; // base USD amount (kept for legacy use)
-  localAmount: number | null; // amount in selected currency (null while detecting)
+  localAmount: number | null; // active amount in selected currency (null while detecting)
+  originalLocalAmount?: number | null; // original pre-discount amount when promo active
+  discountBadge?: string | null; // e.g. "25% OFF · Year-End"
   currency: string | null; // e.g. "USD", "AED", "INR" (null while detecting)
   description?: string;
   iconPath: string;
@@ -28,6 +30,8 @@ export default function ServiceCard({
   title,
   amount,
   localAmount,
+  originalLocalAmount = null,
+  discountBadge = null,
   currency,
   description,
   iconPath,
@@ -60,6 +64,14 @@ export default function ServiceCard({
       }`}
     >
       <div className="flex h-full flex-col p-4 sm:p-5 md:p-6">
+        {discountBadge && (
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-300/90 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-900 shadow-2xs">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-600 animate-pulse" />
+              {discountBadge}
+            </span>
+          </div>
+        )}
         <div className="flex items-center gap-3">
           <div className="transition-all duration-300">
             <Image
@@ -83,6 +95,15 @@ export default function ServiceCard({
               {currency === null || localAmount === null ? (
                 // Skeleton — shown while geo-detection is in-flight
                 <span className="shrink-0 h-6 w-20 rounded-full bg-gray-200 animate-pulse" />
+              ) : originalLocalAmount !== null && originalLocalAmount > localAmount ? (
+                <div className="shrink-0 flex flex-col items-end gap-0.5">
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-1 rounded-full leading-none">
+                    {currency} {localAmount.toLocaleString()}
+                  </span>
+                  <span className="text-[11px] text-slate-400 line-through font-medium pr-1 leading-none">
+                    {currency} {originalLocalAmount.toLocaleString()}
+                  </span>
+                </div>
               ) : (
                 <span className="shrink-0 text-xs font-semibold text-[#5a58ab] bg-[#f0effd] px-2.5 py-1 rounded-full">
                   {currency} {localAmount.toLocaleString()}

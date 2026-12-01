@@ -125,7 +125,15 @@ export async function POST(request: NextRequest) {
             controller.close();
           } catch (error) {
             console.error("Stream generation error:", error);
-            controller.error(error);
+            try {
+              const errorLine = `data: ${JSON.stringify({
+                error: "Sorry, I'm temporarily unable to respond right now. Please try again in a moment, or reach us at contact@jbrecruitments.com.",
+              })}\n\n`;
+              controller.enqueue(encoder.encode(errorLine));
+              controller.close();
+            } catch {
+              controller.error(error);
+            }
           }
         })();
       },
